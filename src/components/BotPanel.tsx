@@ -122,14 +122,24 @@ function Status({ running, now }: { running: boolean; now: number }) {
   const next = nextDecisionTime(now);
   const today = dayStart(now);
   const used = trades.filter((t) => t.openedBy === 'bot' && t.entryTime >= today).length + positions.filter((p) => p.entryTime >= today).length;
-  const reading = sig?.ready ? (sig.score >= 50 ? 'momentum is up' : sig.score <= -50 ? 'momentum is down' : 'no clear momentum') : 'reading the chart';
+  const points = controls.strategy === 'points' && !blitz;
+  const reading = !sig?.ready
+    ? 'reading the chart'
+    : points
+      ? `points ${sig.score > 0 ? '+' : ''}${sig.score} (buys at +30)`
+      : sig.score >= 50
+        ? 'momentum is up'
+        : sig.score <= -50
+          ? 'momentum is down'
+          : 'no clear momentum';
   let text: string;
   if (!live) text = q?.updatedAt ? `No live prices for ${duration(age)}. The bot catches up when they return.` : (q?.note ?? 'Connecting to Binance…');
   else if (!running) text = 'Press Start. The bot watches BTC every second and trades on its own.';
-  else if (holding) text = 'In a trade. The stop and target are checked on every price update.';
+  else if (holding) text = points ? `In a trade, ${reading}. It sells at the 1% stop or when the points turn.` : 'In a trade. The stop and target are checked on every price update.';
   else if (blitz) text = `Blitz: watching the 1-minute chart, ${reading}. Next decision at ${clock(next, false)}.`;
   else if (!inHours(controls.hours, now)) text = `Outside your trading hours (${describeHours(controls.hours)}). No new trades until then.`;
   else if (controls.dailyTrades && used >= controls.dailyTrades) text = `Today's ${controls.dailyTrades} trade${controls.dailyTrades > 1 ? 's are' : ' is'} used. Back tomorrow.`;
+  else if (points) text = `Points mode (paper test): ${reading}. Checks every minute.`;
   else text = `Watching: ${reading}. Next decision at ${clock(next, false)} (in ${duration(next - now)}).`;
   return (
     <div className="health" data-ok={live}>
@@ -181,6 +191,7 @@ function Balance() {
 function heldFor(ms: number): string {
   const h = Math.max(0, Math.floor(ms / 3_600_000));
   const d = Math.floor(h / 24);
+  if (!h) return `${Math.max(0, Math.floor(ms / 60_000))} min`;
   return d ? `${d} day${d === 1 ? '' : 's'} ${h % 24} h` : `${h} h`;
 }
 
@@ -215,11 +226,17 @@ function OpenTrade() {
           {p.stopLoss ? price(p.stopLoss) : '—'} · {p.takeProfit ? price(p.takeProfit) : '—'}
         </dd>
       </dl>
-      {!p.blitz && (
+      {p.points ? (
         <p className="hint">
-          The bot sells when the price reaches the stop or the target. On 4-hour candles that usually
-          takes a few days (about 3–4 on the Active style), sometimes weeks. Open for {heldFor(now - p.entryTime)}.
+          Points mode sells when the trade is 1% down or the points turn against it, usually within an hour. Open for {heldFor(now - p.entryTime)}.
         </p>
+      ) : (
+        !p.blitz && (
+          <p className="hint">
+            The bot sells when the price reaches the stop or the target. On 4-hour candles that usually takes a few days (about 3–4 on the Active style), sometimes
+            weeks. Open for {heldFor(now - p.entryTime)}.
+          </p>
+        )
       )}
       <button className="btn btn-sm" onClick={() => closeById(p.id, 'Closed by you')}>
         Close trade now

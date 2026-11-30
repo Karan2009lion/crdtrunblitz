@@ -6,7 +6,9 @@ import { closePosition, markPrice, openPosition, positionValue, protectiveExit, 
 import { decide as decideTrade, fmtScore } from './rules';
 import { fetchBinanceKlines } from '../market/history';
 import { keepAwake } from '../lib/wakeLock';
-import { BLITZ_MINUTES, BLITZ_STOP_PCT, MARKET, MAX_FILLS, MAX_SNAPSHOT_COUNT, SYMBOL, TIMEFRAMES, blitzSettings, botSpec, dayStart, describeControls, describeHours, inHours, settingsFor, useStore, type ModeSpec } from '../store/useStore';
+import { BLITZ_MINUTES, BLITZ_STOP_PCT, MARKET, MAX_FILLS, MAX_SNAPSHOT_COUNT, POINTS_SPEC, SYMBOL, TIMEFRAMES, blitzSettings, botSpec, dayStart, describeControls, describeHours, inHours, settingsFor, useStore, type ModeSpec } from '../store/useStore';
+import { POINTS, pointsSignal, pointsTurned, readPoints } from '../trader/points';
+import { pointsBars, stepPoints } from '../trader/usePoints';
 import { BRAIN_WARMUP, brainView, inputsNow, trusted, wouldSkip } from '../trader/brain';
 import { describeSituation, lessonVerdict, type Situation } from '../trader/lessons';
 import { ALGO_LABEL, TREND_SWITCH, algoStop, algoTrail, algoWant, readAlgoChart, type AlgoOptions, type BlitzAlgo, type Want } from '../trader/blitzAlgos';
@@ -24,7 +26,9 @@ const BLITZ_SPEC: ModeSpec = {
   summary: 'Blitz: quick trades on the 1-minute chart for up to 2 hours',
 };
 /** The active strategy: candle size, settings and wording, for your chosen timeframe (or Blitz). */
-const mode = () => (get().blitz ? BLITZ_SPEC : botSpec(get().controls));
+const mode = () => (get().blitz ? BLITZ_SPEC : pointsOn() ? POINTS_SPEC : botSpec(get().controls));
+/** Points mode trades instead of the 4-hour trader (paper money only, and not during Blitz). */
+const pointsOn = () => get().controls.strategy === 'points' && get().tradingMode === 'paper';
 /** A gap between live prices longer than this counts as time offline. */
 const OFFLINE_MS = 2 * 60_000;
 
@@ -72,7 +76,7 @@ function applyOpen(
   side: Side,
   amount: number,
   reason: string,
-  levels: { stopPct: number; targetPct: number; situation?: string; blitz?: boolean },
+  levels: { stopPct: number; targetPct: number; situation?: string; blitz?: boolean; points?: boolean },
   /** A waiting (limit) order that filled: its price, and no slippage. */
   at?: { price: number },
 ) {
@@ -97,6 +101,7 @@ function applyOpen(
       reason,
       situation: levels.situation,
       blitz: levels.blitz,
+      points: levels.points,
     },
   );
   if (!res.ok) return void s.log('warn', `Skipped ${side === 'long' ? 'buy' : 'short'}: ${res.error}`, SYMBOL);
@@ -108,7 +113,7 @@ function applyOpen(
     orderTimes: [...s.orderTimes.filter((t) => t > Date.now() - 60000), Date.now()],
   });
   const levelText = [p.stopLoss ? `stop ${fmtPrice(p.stopLoss)}` : '', p.takeProfit ? `target ${fmtPrice(p.takeProfit)}` : ''].filter(Boolean).join(', ');
-  get().log(side === 'long' ? 'buy' : 'sell', `${levels.blitz ? 'Blitz: ' : ''}${side === 'long' ? 'Bought' : 'Shorted'} ${money(amount)} of ${NAME} at ${fmtPrice(p.entryPrice)} (${levelText}). ${reason}`, SYMBOL);
+  get().log(side === 'long' ? 'buy' : 'sell', `${levels.blitz ? 'Blitz: ' : levels.points ? 'Points: ' : ''}${side === 'long' ? 'Bought' : 'Shorted'} ${money(amount)} of ${NAME} at ${fmtPrice(p.entryPrice)} (${levelText}). ${reason}`, SYMBOL);
   get().toast('info', `${side === 'long' ? 'Bought' : 'Shorted'} BTC at ${fmtPrice(p.entryPrice)}`);
 }
 
@@ -299,7 +304,7 @@ function onBotBar(_symbol: string, candles: Candle[], closed: Candle | null) {
   // includes the candle still forming, sells straight away when the chart turns.
   if (now - lastDisplay > 900) {
     lastDisplay = now;
-    const live = evaluate(s.settings.strategy, candles);
+    const live = pointsOn() && !s.blitz ? pointsMeter(candles) : evaluate(s.settings.strategy, candles);
     set({ signals: { [SYMBOL]: { ...live, time: now } } });
     const held = get().positions[0];
     if (s.running && s.settings.liveExits && held && !catchingUp && live.ready && live.action === 'sell') {
@@ -363,6 +368,7 @@ function decideOnClosed(history: Candle[], closed: Candle, px: number, now: numb
   // Blitz with an algorithm: it decides which way to be, every minute.
   const engine = get().controls.blitzEngine;
   if (get().blitz && engine && engine !== 'chart') return blitzAlgoStep(engine, history, px, now);
+  if (!get().blitz && pointsOn()) return pointsStep(history, now);
   const sig = evaluate(get().settings.strategy, history);
   if (late) {
     const closedAt = (closed.time + mode().barSec) * 1000;
@@ -530,6 +536,76 @@ function blitzAlgoStep(algo: BlitzAlgo, history: Candle[], px: number, now: numb
   applyOpen(side, amount, reason, { stopPct, targetPct: 0, blitz: true });
 }
 
+/* ------------------------------------------------------------ Points mode */
+
+/** The points right now, including the minute still forming, for the meter on the main screen. */
+function pointsMeter(candles: Candle[]): Signal {
+  const bars = pointsBars(candles.slice(0, -1)).slice(-3000);
+  if (candles.length) bars.push(candles[candles.length - 1]);
+  if (bars.length < 60) return { score: 0, ready: false, reasons: ['Reading the 1-minute chart…'] };
+  const c = readPoints(bars);
+  const v = c.points[bars.length - 1];
+  const score = Math.round(Math.max(-100, Math.min(100, v)));
+  return {
+    score,
+    ready: true,
+    reasons: [`Points ${score > 0 ? '+' : ''}${score}: buys at +${POINTS.level}, sells short at −${POINTS.level}`],
+  };
+}
+
+/**
+ * One closed minute of Points mode: the learner catches up, an open Points trade is sold if the
+ * points turned against it (its 1% stop is watched on every price), and a new signal is taken
+ * unless your hours, daily limit or the learner say no.
+ */
+function pointsStep(history: Candle[], now: number) {
+  const s = get();
+  const st = s.settings;
+  const bars = pointsBars(history);
+  if (bars.length < 130) return think('points-warmup', `${NAME}: Points mode is reading the 1-minute chart (needs 2 hours of minutes).`, now);
+  const { chart, learner } = stepPoints(bars, 2 * (st.feePct + st.slippagePct));
+  const i = bars.length - 1;
+  const pts = chart.points[i];
+  const ptsText = `points ${pts >= 0 ? '+' : ''}${pts.toFixed(0)}`;
+  const pos = get().positions[0];
+  if (pos) {
+    const side = pos.side === 'long' ? 1 : -1;
+    if (pos.points && !pos.real && pointsTurned(chart, i, side)) {
+      return void closeById(pos.id, `Points turned ${side === 1 ? 'negative' : 'positive'} (${ptsText})`);
+    }
+    return think('points-hold', `${NAME}: holding ${pos.side}, ${ptsText}. Unrealised ${signedMoney(unrealized(pos, bars[i].close))}. Stop ${fmtPrice(pos.stopLoss ?? 0)}.`, now);
+  }
+  const want = pointsSignal(chart, i);
+  if (!want) return think('points-idle', `${NAME}: ${ptsText}. Buys at +${POINTS.level}${st.allowShort ? `, sells short at −${POINTS.level}` : ''}.`, now);
+  const side: Side = want === 1 ? 'long' : 'short';
+  const what = side === 'long' ? 'buy' : 'sell short';
+  if (side === 'short' && !st.allowShort) return think('points-noshort', `${NAME}: ${ptsText}, a sell-short signal, but selling short is off.`, now);
+  const c = s.controls;
+  if (!inHours(c.hours, now)) return blocked('hours', `${NAME}: Points signal to ${what} skipped: outside your trading hours (${describeHours(c.hours)}).`, now);
+  const today = dayStart(now);
+  const tradesToday = s.trades.filter((t) => t.openedBy === 'bot' && t.entryTime >= today).length;
+  if (c.dailyTrades && tradesToday >= c.dailyTrades) return blocked('daily', `${NAME}: Points signal to ${what} skipped: today's ${c.dailyTrades} trades are used up.`, now);
+  // The learner's view of this signal, recorded when it appeared.
+  const mine = learner.pending.find((p) => p.time === bars[i].time);
+  if (c.brain && mine?.skip) {
+    return blocked(
+      'points-learner',
+      `${NAME}: Points signal to ${what} skipped by the learner: from ${learner.brain.learned.toLocaleString()} past results it expects this one to lose.`,
+      now,
+      0,
+    );
+  }
+  // Size the trade so the 1% stop loses at most your set share of the account, fees included.
+  const cost = 2 * (st.feePct + st.slippagePct);
+  const equity = accountValue(bars[i].close);
+  const sized = (equity * st.riskPct) / (POINTS.lossPct + cost);
+  const room = Math.min(st.tradeAmount, get().cash / (1 + st.feePct / 100));
+  const amount = Math.floor(Math.min(Math.max(sized, st.minTradeAmount ?? 0), room) * 100) / 100;
+  if (amount < Math.max(1, st.minTradeAmount ?? 0)) return blocked('budget', `${NAME}: Points signal to ${what} skipped: only ${money(get().cash)} cash is left.`, now);
+  const note = learner.brain.learned >= 100 ? ` The learner expects it to do well enough (from ${learner.brain.learned.toLocaleString()} results).` : '';
+  applyOpen(side, amount, `Points reached ${pts >= 0 ? '+' : ''}${pts.toFixed(0)}.${note}`, { stopPct: POINTS.lossPct, targetPct: 0, points: true });
+}
+
 function think(key: string, message: string, now: number) {
   // One line per decision; the same view is not repeated within a minute. On 1-minute candles,
   // a thought is written at most every 10 minutes, so trades stay easy to find in the log.
@@ -643,13 +719,18 @@ export function initEngine() {
     if (!!st.blitz !== !!prev.blitz) {
       // Blitz on: 1-minute candles. Blitz off: back to your timeframe.
       botHub.sync([MARKET], mode().interval);
-    } else if (st.controls.timeframe !== prev.controls.timeframe && !st.blitz) {
-      const sec = TIMEFRAMES[st.controls.timeframe].barSec;
+    } else if (!st.blitz && (st.controls.timeframe !== prev.controls.timeframe || st.controls.strategy !== prev.controls.strategy)) {
+      const m = mode();
       waitingFor = 0;
       // Decide from the next new candle on, not on one that closed before the switch.
-      set({ signals: {}, lastDecisionBar: Math.floor(Date.now() / 1000 / sec) * sec - sec });
-      botHub.sync([MARKET], TIMEFRAMES[st.controls.timeframe].interval);
-      get().log('info', `The bot now decides ${TIMEFRAMES[st.controls.timeframe].label.toLowerCase()}, on ${TIMEFRAMES[st.controls.timeframe].candle} candles. It is relearning from their history.`);
+      set({ signals: {}, lastDecisionBar: Math.floor(Date.now() / 1000 / m.barSec) * m.barSec - m.barSec });
+      botHub.sync([MARKET], m.interval);
+      get().log(
+        'info',
+        pointsOn()
+          ? 'The bot now trades Points mode on the 1-minute chart (paper test). An open trade from before keeps its own stop and target.'
+          : `The bot now decides ${TIMEFRAMES[st.controls.timeframe].label.toLowerCase()}, on ${TIMEFRAMES[st.controls.timeframe].candle} candles. It is relearning from their history.`,
+      );
     }
   });
   if (s.running) {

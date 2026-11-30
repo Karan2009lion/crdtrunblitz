@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ColorType, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
-import { useStore, botSpec, SYMBOL } from '../store/useStore';
+import { useStore, currentSpec, SYMBOL } from '../store/useStore';
 import { readTokens, usePrices } from '../hooks/useMarket';
 import { accountValue, livePrice } from '../engine/bot';
 import { dateTime, displayRate, downloadText, duration, money, pct, signedMoney } from '../lib/format';
@@ -82,9 +82,9 @@ function exportReport() {
     exportedAt: new Date().toISOString(),
     strategy: {
       market: 'BTC/USDT (Binance)',
-      mode: botSpec(s.controls).label,
-      details: Object.fromEntries(botSpec(s.controls).spec),
-      candles: botSpec(s.controls).interval,
+      mode: currentSpec(s.controls).label,
+      details: Object.fromEntries(currentSpec(s.controls).spec),
+      candles: currentSpec(s.controls).interval,
       neuralNetworkMaySkip: s.controls.brain,
       shorting: s.settings.allowShort,
       mostLostPerTradePct: s.settings.riskPct,

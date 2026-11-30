@@ -3,6 +3,7 @@ import { createJSONStorage, persist, type StateStorage } from 'zustand/middlewar
 import type { BotSettings, Fill, Interval, LogEntry, LogLevel, Market, Position, Session, Signal, Theme, Trade } from '../types';
 import type { BacktestTimeframe } from '../engine/backtest';
 import { setMoneyDisplay, uid } from '../lib/format';
+import type { PointsLearner } from '../trader/points';
 
 export const STARTING_CASH = 10_000;
 /** Paper money for a rupee account. */
@@ -325,6 +326,11 @@ export type TaxSystem = 'none' | 'india' | 'flat';
 
 /** What you control on the Profile screen. Amounts are in the account's currency. */
 export interface Controls {
+  /**
+   * 'trader': the tested 4-hour momentum trader. 'points': points that build up on the 1-minute
+   * chart (src/trader/points.ts), paper money only; it lost money after fees in testing.
+   */
+  strategy: 'trader' | 'points';
   /** How often the bot thinks about buying: the candle size it decides on. */
   timeframe: Timeframe;
   /**
@@ -374,6 +380,7 @@ export interface Controls {
   taxPct: number;
 }
 export const DEFAULT_CONTROLS: Controls = {
+  strategy: 'trader',
   timeframe: '4h',
   fourHourStyle: 'active',
   brain: true,
@@ -434,6 +441,32 @@ export function botSpec(c: Pick<Controls, 'timeframe'> & { fourHourStyle?: Contr
   };
 }
 
+/** Points mode's description for the panels and the log. */
+export const POINTS_SPEC: ModeSpec = {
+  id: 'tested',
+  label: 'Points · 1 min (paper test)',
+  interval: '1m',
+  barSec: 60,
+  candle: '1-minute',
+  settings: TRADER_SETTINGS,
+  summary:
+    'Points mode: points build up minute by minute on the 1-minute chart; it buys the minute they reach +30 (sells short at −30) and sells the minute the trade is 1% down or the points turn; its learner skips signals it expects to lose',
+  spec: [
+    ['Points', 'Every closed minute adds that minute’s move divided by the typical 1-minute move of the last day (a steady climb adds about +1 to +2 a minute); old points fade 5% a minute'],
+    ['Buys when', 'The points reach +30, straight away'],
+    ['Sells short when', 'The points reach −30 (paper only)'],
+    ['Sells when', 'The trade is 1% down, or the points turn against it, whichever comes first'],
+    ['Take profit', 'None: it holds while the points stay on its side'],
+    ['Learning', 'Every signal, taken or not, is followed to its end; a small neural network learns from each result and skips signals it expects to lose once it has learned from 100'],
+    ['Trade size', 'Sized so the 1% stop loses at most your set % of the account, fees included'],
+  ],
+  results:
+    'A paper test, not a tested strategy. On Binance 1-minute prices it made −0.8% (Mar 2025 – Mar 2026), −8.3% (Apr – Oct 2026) and +0.7% (Oct 27 – Nov 14, 2026), about 6 trades a week. Before fees it earned about +0.1% to +0.3% a trade, less than the 0.24% each trade pays. With its learner skipping trades it made +1.3%, −1.2% and 0.0%: better, but still a loss on the newer prices. Buys only: +1.7%, −2.7%, 0.0%.',
+};
+
+/** The description of what the bot trades now: Points mode or the trader on your timeframe. */
+export const currentSpec = (c: Controls): ModeSpec => (c.strategy === 'points' ? POINTS_SPEC : botSpec(c));
+
 /** Blitz's quick-trade settings with your amounts and shorting applied (your risk setting is capped at 0.25%). */
 export function blitzSettings(account: Account, controls: Controls = DEFAULT_CONTROLS, trading: TradingMode = 'paper'): BotSettings {
   const base = settingsFor(account, { ...controls, minSpend: controls.blitzMinSpend ?? controls.minSpend, maxSpend: controls.blitzMaxSpend ?? controls.maxSpend }, trading);
@@ -479,7 +512,7 @@ export function describeControls(c: Controls, account: Account, trading: Trading
   const cur = account.currency === 'INR' ? '₹' : '$';
   const amt = (n: number) => `${cur}${n.toLocaleString(account.currency === 'INR' ? 'en-IN' : 'en-US')}`;
   return [
-    `decides ${TIMEFRAMES[c.timeframe].label.toLowerCase()}`,
+    c.strategy === 'points' ? 'Points mode on the 1-minute chart (paper test)' : `decides ${TIMEFRAMES[c.timeframe].label.toLowerCase()}`,
     `at most ${c.riskPct}% of the account lost a trade`,
     c.minSpend && c.maxSpend
       ? `${amt(c.minSpend)}–${amt(c.maxSpend)} a trade`
@@ -491,7 +524,13 @@ export function describeControls(c: Controls, account: Account, trading: Trading
     c.dailyTrades ? `at most ${c.dailyTrades} trade${c.dailyTrades > 1 ? 's' : ''} a day` : '',
     c.hours ? `trades only ${describeHours(c.hours)}${c.closeAfterHours ? ', closing after hours' : ''}` : '',
     trading === 'paper' ? (c.allowShort ? 'buys and shorts' : 'buys only') : 'buys only',
-    c.brain ? 'neural network may skip trades once trusted' : 'neural network only watches',
+    c.strategy === 'points'
+      ? c.brain
+        ? 'its learner skips signals it expects to lose'
+        : 'its learner only watches'
+      : c.brain
+        ? 'neural network may skip trades once trusted'
+        : 'neural network only watches',
     c.lossLimit ? `loss limit ${amt(c.lossLimit)}` : '',
   ]
     .filter(Boolean)
@@ -501,6 +540,7 @@ export function describeControls(c: Controls, account: Account, trading: Trading
 /** Checks controls and returns a plain-language problem, or null. */
 export function checkControls(c: Controls, trading: TradingMode): string | null {
   if (!(c.timeframe in TIMEFRAMES)) return 'Choose how often the bot decides.';
+  if (c.strategy === 'points' && trading !== 'paper') return 'Points mode is for paper money only: it lost money after fees in testing.';
   if (!(c.riskPct >= 0.1 && c.riskPct <= 10)) return 'The most a trade can lose must be between 0.1% and 10% of the account.';
   if (c.maxSpend !== null && !(c.maxSpend > 0)) return 'The most to spend on a trade must be above 0.';
   if (trading !== 'paper' && !c.maxSpend) return 'Real trading needs a most-to-spend amount per trade.';
@@ -548,6 +588,8 @@ export interface AppState {
   lastSeen: number;
   /** Total time without live prices while the bot was running. */
   offlineMs: number;
+  /** What Points mode's learner has learned; kept when you start over, so it keeps improving. */
+  pointsLearner: PointsLearner | null;
 
   /** Latest signal — live only, never saved. */
   signals: Record<string, Signal & { time: number }>;
@@ -643,6 +685,7 @@ export const useStore = create<AppState>()(
       lastDecisionBar: 0,
       lastSeen: 0,
       offlineMs: 0,
+      pointsLearner: null,
       signals: {},
       orderTimes: [],
       toasts: [],
@@ -677,7 +720,11 @@ export const useStore = create<AppState>()(
           controls,
           settings: s.blitz ? blitzSettings(s.account, controls, s.tradingMode) : settingsFor(s.account, controls, s.tradingMode),
           // The chart follows the candles the bot decides on.
-          ...(controls.timeframe !== s.controls.timeframe ? { interval: TIMEFRAMES[controls.timeframe].interval } : {}),
+          ...(controls.strategy === 'points' && s.controls.strategy !== 'points'
+            ? { interval: '1m' as Interval }
+            : controls.timeframe !== s.controls.timeframe || controls.strategy !== s.controls.strategy
+              ? { interval: TIMEFRAMES[controls.timeframe].interval }
+              : {}),
         });
         const trading = (c: Controls) => JSON.stringify({ ...c, tax: 0, taxPct: 0 });
         if (trading(controls) !== trading(s.controls)) get().log('info', `Settings saved: ${describeControls(controls, s.account, s.tradingMode)}. They apply from the next trade.`);
@@ -778,6 +825,7 @@ export const useStore = create<AppState>()(
         lastDecisionBar: s.lastDecisionBar,
         lastSeen: s.lastSeen,
         offlineMs: s.offlineMs,
+        pointsLearner: s.pointsLearner,
       }),
       // Settings are fixed in code per mode and never loaded from storage.
       merge: (persisted, current) => {

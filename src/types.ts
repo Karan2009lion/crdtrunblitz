@@ -46,6 +46,8 @@ export interface Position {
   situation?: string;
   /** Opened during a Blitz session. */
   blitz?: boolean;
+  /** Opened by Points mode (src/trader/points.ts). */
+  points?: boolean;
   /** Real trading only: where the order went and the stop-loss order Binance holds for it. */
   real?: RealPosition;
 }
@@ -81,6 +83,8 @@ export interface Trade {
   situation?: string;
   /** Opened during a Blitz session. */
   blitz?: boolean;
+  /** Opened by Points mode (src/trader/points.ts). */
+  points?: boolean;
 }
 
 /** A single executed order, used for chart markers. */

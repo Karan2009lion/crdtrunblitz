@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { botSpec, checkControls, describeHours, FALLBACK_INR_RATE, startCash, startLabel, SYMBOL, TIMEFRAMES, useStore, type Controls, type TaxSystem, type Timeframe, type TradingMode } from '../store/useStore';
+import { POINTS_SPEC, currentSpec, checkControls, describeHours, FALLBACK_INR_RATE, startCash, startLabel, SYMBOL, TIMEFRAMES, useStore, type Controls, type TaxSystem, type Timeframe, type TradingMode } from '../store/useStore';
 import { useQuotes } from '../hooks/useMarket';
 import { accountValue } from '../engine/bot';
 import { unrealized } from '../engine/broker';
@@ -10,12 +10,15 @@ import { ledger, INDIA_TDS } from '../lib/tax';
 import { describeSituation, lessonVerdict, lossCause, LESSON_MIN, shrunkAverage, type Situation } from '../trader/lessons';
 import { useLessons } from '../trader/useLessons';
 import { BRAIN_INPUTS, BRAIN_WARMUP, TRUST_AVG, TRUST_MIN, trusted } from '../trader/brain';
+import { POINTS_INPUTS } from '../trader/points';
+import { currentLearner, usePoints } from '../trader/usePoints';
 import { ALGO_LABEL } from '../trader/blitzAlgos';
 import { TestRecord } from './TestRecord';
 
 const MODE_LABEL: Record<TradingMode, string> = { paper: 'Paper money', testnet: 'Binance Testnet', live: 'Real money' };
 
 export function ProfileView() {
+  const strategy = useStore((s) => s.controls.strategy);
   useEffect(() => {
     void refreshReal().then(() => syncRealCash());
   }, []);
@@ -29,8 +32,8 @@ export function ProfileView() {
         <div className="profile-grid">
           <Money />
           <BotSettings />
-          <NeuralNetwork />
-          <Lessons />
+          {strategy === 'points' ? <PointsLearnerCard /> : <NeuralNetwork />}
+          {strategy !== 'points' && <Lessons />}
           <section className="panel profile-card wide" aria-labelledby="h-record">
             <div className="card-head">
               <h2 id="h-record">Test record</h2>
@@ -160,6 +163,7 @@ function Money() {
 /* ------------------------------------------------------------ bot settings */
 
 interface Form {
+  strategy: Controls['strategy'];
   timeframe: Timeframe;
   fourHourStyle: Controls['fourHourStyle'];
   brain: boolean;
@@ -187,6 +191,7 @@ interface Form {
 }
 
 const toForm = (c: Controls): Form => ({
+  strategy: c.strategy ?? 'trader',
   timeframe: c.timeframe,
   fourHourStyle: c.fourHourStyle ?? 'active',
   brain: c.brain,
@@ -215,6 +220,7 @@ const toForm = (c: Controls): Form => ({
 const num = (on: boolean, v: string) => (on ? (v.trim() === '' ? NaN : Number(v)) : null);
 const toControls = (f: Form, base: Controls): Controls => ({
   ...base,
+  strategy: f.strategy,
   timeframe: f.timeframe,
   fourHourStyle: f.fourHourStyle,
   brain: f.brain,
@@ -270,6 +276,35 @@ function BotSettings() {
       </div>
       {tradingMode === 'paper' && <PaperMoney />}
       <div className="choice">
+        <span className="field-label" id="strategy-label">
+          Strategy
+        </span>
+        <div className="segmented" role="radiogroup" aria-labelledby="strategy-label">
+          <button type="button" role="radio" aria-checked={form.strategy === 'trader'} aria-pressed={form.strategy === 'trader'} onClick={() => up({ strategy: 'trader' })}>
+            Trader
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={form.strategy === 'points'}
+            aria-pressed={form.strategy === 'points'}
+            disabled={real}
+            onClick={() => up({ strategy: 'points' })}
+          >
+            Points (paper test)
+          </button>
+        </div>
+        <span className="hint">
+          {form.strategy === 'points'
+            ? `Points build up minute by minute on the 1-minute chart; it buys the minute they reach +30 (sells short at −30) and sells the minute the trade is 1% down or the points turn. ${POINTS_SPEC.results}`
+            : real
+              ? 'The tested trader. Points mode is for paper money only.'
+              : 'The tested trader, on the candles you choose below. Points mode trades the 1-minute chart instead, as a paper test: it lost money after fees in testing.'}
+        </span>
+      </div>
+      {form.strategy === 'trader' && (
+        <>
+      <div className="choice">
         <span className="field-label" id="tf-label">
           How often the bot decides
         </span>
@@ -304,6 +339,8 @@ function BotSettings() {
               : 'Stop 2.5× and target 6× the typical move: about 3 trades a month, each lasting about 8 days on average and sometimes weeks. In testing +9.0%, +2.6% and −0.2%, with drops under 3%.'}
           </span>
         </div>
+      )}
+        </>
       )}
       <div className="choice">
         <label className="field-label" htmlFor="risk">
@@ -497,23 +534,25 @@ function BotSettings() {
         placeholder="200"
         hint="Once the test has lost this much, the bot closes its trade and stops."
       />
+      {form.strategy === 'trader' && (
       <div className="choice">
-        <span className="field-label" id="learn-label">
-          Learning from mistakes
-        </span>
-        <div className="segmented" role="radiogroup" aria-labelledby="learn-label">
-          <button type="button" role="radio" aria-checked={!form.learnSkip} aria-pressed={!form.learnSkip} onClick={() => up({ learnSkip: false })}>
-            Record lessons
-          </button>
-          <button type="button" role="radio" aria-checked={form.learnSkip} aria-pressed={form.learnSkip} onClick={() => up({ learnSkip: true })}>
-            Also skip losing situations
-          </button>
+          <span className="field-label" id="learn-label">
+            Learning from mistakes
+          </span>
+          <div className="segmented" role="radiogroup" aria-labelledby="learn-label">
+            <button type="button" role="radio" aria-checked={!form.learnSkip} aria-pressed={!form.learnSkip} onClick={() => up({ learnSkip: false })}>
+              Record lessons
+            </button>
+            <button type="button" role="radio" aria-checked={form.learnSkip} aria-pressed={form.learnSkip} onClick={() => up({ learnSkip: true })}>
+              Also skip losing situations
+            </button>
+          </div>
+          <span className="hint">
+            The bot always records why trades won or lost (below). Skipping situations that kept losing sounds smart but did not help in testing: it lost more than taking
+            every signal, and no better than skipping at random. Try it if you like; you can compare in the test record.
+          </span>
         </div>
-        <span className="hint">
-          The bot always records why trades won or lost (below). Skipping situations that kept losing sounds smart but did not help in testing: it lost more than taking
-          every signal, and no better than skipping at random. Try it if you like; you can compare in the test record.
-        </span>
-      </div>
+      )}
       <div className="choice">
         <span className="field-label" id="brain-label">
           Neural network
@@ -523,12 +562,13 @@ function BotSettings() {
             Only watch and learn
           </button>
           <button type="button" role="radio" aria-checked={form.brain} aria-pressed={form.brain} onClick={() => up({ brain: true })}>
-            Skip trades once trusted
+            {form.strategy === 'points' ? 'Skip signals it expects to lose' : 'Skip trades once trusted'}
           </button>
         </div>
         <span className="hint">
-          The network learns from every signal's result either way. With the second choice it may also skip a trade it expects to lose, but only after the signals it
-          would have skipped have clearly lost money. See its record below.
+          {form.strategy === 'points'
+            ? "In Points mode this is the Points learner: with the second choice it skips any signal it expects to lose, once it has learned from 100 results. That beat taking every signal and a placebo in testing, but still lost money after fees. See its record below."
+            : "The network learns from every signal's result either way. With the second choice it may also skip a trade it expects to lose, but only after the signals it would have skipped have clearly lost money. See its record below."}
         </span>
       </div>
       <div className="form-foot">
@@ -817,11 +857,78 @@ function NeuralNetwork() {
   );
 }
 
+/** What Points mode's learner has learned, and how its skips have done. */
+function PointsLearnerCard() {
+  const saved = useStore((s) => s.pointsLearner);
+  const on = useStore((s) => s.controls.brain);
+  const status = usePoints((s) => s.status);
+  const learner = saved ?? currentLearner();
+  const b = learner.brain;
+  const avg = b.skippedN ? b.skippedR / b.skippedN : null;
+  const ready = b.learned >= BRAIN_WARMUP;
+  const state = status === 'loading'
+    ? { text: 'Catching up on missed minutes…', tone: '' }
+    : status === 'offline'
+      ? { text: "Can't load the price history", tone: 'down' }
+      : !ready
+        ? { text: 'Still learning', tone: '' }
+        : on
+          ? { text: 'Skips signals it expects to lose', tone: 'up' }
+          : { text: 'Only watching (your choice)', tone: '' };
+  return (
+    <section className="panel profile-card wide" aria-labelledby="h-points-learner">
+      <div className="card-head">
+        <h2 id="h-points-learner">Points learner</h2>
+        <span className={`mode-pill ${state.tone}`}>{state.text}</span>
+      </div>
+      <p className="hint" style={{ margin: 0 }}>
+        Learning from mistakes: every Points signal, taken or not, is followed until it would have been sold, and a small neural network (14 inputs) learns from how it
+        ended. It judges each new signal with only the results finished before it. It started from 22 months of history (Jan 2025 – Nov 2026) and keeps learning
+        here, saved with the app{saved ? '' : ' once Points mode runs'}.
+      </p>
+      <div className="session-grid three">
+        <div>
+          <span className="stat-label">Learned from</span>
+          <span className="stat-value num">{b.learned.toLocaleString()} results</span>
+          <span className="hint">{Math.round((100 * b.wins) / Math.max(1, b.learned))}% made money after fees</span>
+        </div>
+        <div>
+          <span className="stat-label">Signals it would skip</span>
+          <span className="stat-value num">{b.skippedN.toLocaleString()}</span>
+          <span className="hint">{avg === null ? 'none finished yet' : `averaged ${avg >= 0 ? '+' : ''}${avg.toFixed(2)}× the risk`}</span>
+        </div>
+        <div>
+          <span className="stat-label">Average result</span>
+          <span className="stat-value num">
+            +{b.avgWin.toFixed(2)}× / −{b.avgLoss.toFixed(2)}×
+          </span>
+          <span className="hint">wins / losses, in units of the risk</span>
+        </div>
+      </div>
+      <p className="hint" style={{ margin: 0 }}>
+        {avg === null
+          ? `It needs ${BRAIN_WARMUP} results before it skips anything.`
+          : avg < 0
+            ? 'The signals it would have skipped lost money on average, so its skips have helped so far.'
+            : 'The signals it would have skipped made money on average, so its skips have not helped so far.'}{' '}
+        In testing its skips cut the loss on the newer prices (Apr – Oct 2026) from −8.3% to −1.2%, and a placebo trained on shuffled results only to −3.6%. It still lost
+        money after fees, so this is a paper experiment, not an edge.
+      </p>
+      <details className="help">
+        <summary>What it looks at</summary>
+        <p className="hint" style={{ margin: '6px 0 0' }}>
+          {POINTS_INPUTS.join(' · ')}.
+        </p>
+      </details>
+    </section>
+  );
+}
+
 /* ------------------------------------------------------------ how it trades */
 
 function HowItTrades() {
   const tradingMode = useStore((s) => s.tradingMode);
-  const spec = botSpec(useStore((s) => s.controls));
+  const spec = currentSpec(useStore((s) => s.controls));
   return (
     <section className="panel profile-card wide" aria-labelledby="h-how">
       <div className="card-head">

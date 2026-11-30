@@ -180,6 +180,48 @@ run behind a trailing stop lost about a quarter as much as selling at a fixed ta
 Earlier Blitz research: `scripts/blitz-research.ts` (8 chart strategies × 4 quick exits) and
 `scripts/blitz-speed-research.ts` (the faster the setting, the bigger the loss).
 
+### Points mode (paper test)
+
+Profile → *Strategy* → **Points (paper test)** trades the 1-minute chart instead of the 4-hour
+trader, with paper money only:
+
+- **Points.** Every closed minute adds points: that minute's move divided by the typical 1-minute
+  move of the last day. A steady climb adds about +1 to +2 a minute, a fall takes them away, and old
+  points fade 5% a minute.
+- **Buys** the minute the points reach **+30**, and **sells short** at **−30** (if selling short is on).
+- **Sells** the minute the trade is **1% down**, or the points turn against it. No fixed target: it
+  holds while the points stay on its side, usually under an hour.
+- **Trade size** so the 1% stop loses at most your set % of the account (0.5% by default).
+
+**Learning from mistakes.** Every Points signal, taken or not, is followed to where it would have
+been sold, and a small neural network (`src/trader/points.ts`, 14 inputs) learns from each result
+once it has finished, judging each new signal only with results finished before it. Once it has
+learned from 100 results it skips signals it expects to lose (Profile → *Neural network* →
+*Only watch* turns that off). It ships with what it learned from Jan 2025 – Nov 14, 2026 (514
+signals), keeps learning in the app, and is saved, so it carries on improving from visit to visit,
+even when you start a new test. Profile → *Points learner* shows its record.
+
+Tested with the app's own code on Binance 1-minute prices (`scripts/points-research.ts`); the
++30 level and the 1% stop were chosen on the oldest period:
+
+| Points mode | Mar 2025 – Mar 2026 | Apr – Oct 26, 2026 | Oct 27 – Nov 14, 2026 |
+|---|---|---|---|
+| Every signal | −0.8% (142 trades) | −8.3% (102 trades) | +0.7% (8 trades) |
+| **With the learner skipping** | **+1.3%** (118) | **−1.2%** (55) | 0.0% (0) |
+| Placebo learner (shuffled results) | −0.1% | −3.6% | +0.1% |
+| Buys only, every signal | +1.7% | −2.7% | 0.0% |
+| Buys only, with the learner | +1.4% | −0.5% | 0.0% |
+
+Before fees each trade earned about +0.1% to +0.3%, but every trade pays about 0.24% in fees, so it
+lost after them on the newer prices. The learner beat both taking every signal and the placebo, so
+it does learn something real, but not enough to turn a profit. With the learner's stricter rule
+used by the 4-hour trader (skip only once its skips have clearly lost), it almost never earned
+trust and changed nothing, so Points mode lets it skip from its 100th result. Faster rules tried
+first, from a fixed $5–$15 a trade to breakouts, crash bounces and 4-hour points read every minute
+(about 1,700 settings), all lost money too.
+
+The Backtest screen runs the 4-hour trader only.
+
 ### Neural network
 
 A small neural network (14 chart measurements, 12 hidden units, `src/trader/brain.ts`) learns from
@@ -258,6 +300,7 @@ as part of that tax), or a **flat rate** on total profit. It is an estimate, not
 | Setting | What it does |
 |---|---|
 | Paper money | $10,000 or ₹1,00,000, chosen before a test starts. |
+| Strategy | The tested trader (default), or Points mode on the 1-minute chart (paper test only). |
 | How often the bot decides | Every minute, 15 minutes, hour or 4 hours (default). |
 | Most a trade can lose | Default 0.5% of the balance. Each trade is sized so its stop loses no more, fees included. |
 | Most to spend on one trade | Optional cap; required for real trading. |

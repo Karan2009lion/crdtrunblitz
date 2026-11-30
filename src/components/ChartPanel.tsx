@@ -23,7 +23,7 @@ export function ChartPanel() {
   const setView = useStore((s) => s.setChartView);
   const theme = useStore((s) => s.theme);
   const position = useStore((s) => s.positions[0]);
-  const candle = useStore((s) => TIMEFRAMES[s.controls.timeframe].candle);
+  const candle = useStore((s) => (s.controls.strategy === 'points' ? '1-minute' : TIMEFRAMES[s.controls.timeframe].candle));
   const quotes = useQuotes();
   const q = quotes[SYMBOL];
   const last = q?.last;

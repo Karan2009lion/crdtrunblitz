@@ -190,8 +190,13 @@ function SetupPanel() {
         </section>
         <section className="section">
           <h3>Strategy</h3>
+          {controls.strategy === 'points' && (
+            <p className="hint">
+              Points mode isn't in the backtest: it runs the 4-hour trader. Points mode's test over 22 months of prices is in scripts/points-research.ts and the README.
+            </p>
+          )}
           <p className="hint">
-            The live bot's strategy, {spec.label}: {spec.summary}. 0.1% fee and 0.02% slippage per order. Stops and targets are checked on every
+            The trader, {spec.label}: {spec.summary}. 0.1% fee and 0.02% slippage per order. Stops and targets are checked on every
             1-minute candle. It uses your settings from the Profile screen (most lost a trade, shorting); trading hours, the daily limit and the neural network apply only live.
           </p>
         </section>

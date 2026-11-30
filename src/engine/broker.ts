@@ -23,6 +23,7 @@ export interface OpenRequest {
   reason: string;
   situation?: string;
   blitz?: boolean;
+  points?: boolean;
 }
 
 export type OpenResult = { ok: true; account: Account; position: Position; fill: Fill } | { ok: false; error: string };
@@ -56,6 +57,7 @@ export function openPosition(acc: Account, req: OpenRequest): OpenResult {
     reason: req.reason,
     ...(req.situation ? { situation: req.situation } : {}),
     ...(req.blitz ? { blitz: true } : {}),
+    ...(req.points ? { points: true } : {}),
   };
   const fill: Fill = {
     id: uid(),
@@ -126,6 +128,7 @@ export function closePosition(acc: Account, req: CloseRequest): CloseResult {
     exitReason: req.reason,
     situation: p.situation,
     ...(p.blitz ? { blitz: true } : {}),
+    ...(p.points ? { points: true } : {}),
   };
   const fill: Fill = {
     id: uid(),
