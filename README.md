@@ -112,10 +112,31 @@ retrying on its own.
 | Signal | Momentum (MACD) on **4-hour candles**, decided when each candle closes (00:00, 04:00, 08:00 … UTC) |
 | Entry | Buys on a strong positive score (≥ 50), sells short on a strong negative one (paper only) |
 | Trade size | Sized so the stop loses at most your set % of the account (default 0.5%), fees included |
-| Stop loss | 2.5 × ATR (the typical 4-hour move) from the entry |
-| Take profit | 6 × ATR from the entry |
+| Stop loss | 2 × ATR (the typical 4-hour move) from the entry (Active style, the default) |
+| Take profit | 4 × ATR from the entry |
 | Watching | Stop and target checked on every live price update, about every second |
 | Costs | 0.1% fee and 0.02% slippage on every order |
+
+### How long a trade lasts
+
+The bot sells only when the price reaches the trade's stop or its target, so a trade stays open
+until one of them is hit. On the **Active** style (the default) that takes about 3–4 days on
+average; on the **Steady** style about 8 days, and sometimes weeks. One buy and no sale in a
+few days is normal, not a fault. The open trade on the main screen shows its stop, target and how
+long it has been open, and **Close trade now** sells it at once.
+
+Ways to sell sooner were tested (`scripts/exit-fix-research.ts`): a time limit of 2 to 5 days,
+selling when momentum flips, a trailing stop, and moving the stop to break-even part-way to the
+target. All of them traded more but made less. A closer stop and target (Active) did better:
+
+| 4-hour style | Mar 2025 – Mar 2026 | Apr – Oct 26, 2026 | Oct 27 – Nov 14, 2026 | Trades a month | Average trade | Biggest drop |
+|---|---|---|---|---|---|---|
+| **Active: stop 2×, target 4× (default)** | **+12.4%** | **+2.6%** | **+0.7%** | about 6 | 3–4 days | 5.7% |
+| Steady: stop 2.5×, target 6× | +9.0% | +2.6% | −0.2% | about 3 | 8–10 days | 2.6% |
+| Active, but sold after 5 days at most | +6.7% | −0.4% | +0.4% | about 8 | 2–3 days | 5.7% |
+
+Saved tests from before this change move to Active once; you can pick Steady again on Profile.
+A trade that was already open keeps its stop and target.
 
 ### How often it decides
 

@@ -188,7 +188,7 @@ interface Form {
 
 const toForm = (c: Controls): Form => ({
   timeframe: c.timeframe,
-  fourHourStyle: c.fourHourStyle ?? 'steady',
+  fourHourStyle: c.fourHourStyle ?? 'active',
   brain: c.brain,
   risk: String(c.riskPct),
   spendOn: c.maxSpend !== null,
@@ -291,17 +291,17 @@ function BotSettings() {
             4-hour style
           </span>
           <div className="segmented" role="radiogroup" aria-labelledby="style-label">
-            <button type="button" role="radio" aria-checked={form.fourHourStyle === 'steady'} aria-pressed={form.fourHourStyle === 'steady'} onClick={() => up({ fourHourStyle: 'steady' })}>
-              Steady
-            </button>
             <button type="button" role="radio" aria-checked={form.fourHourStyle === 'active'} aria-pressed={form.fourHourStyle === 'active'} onClick={() => up({ fourHourStyle: 'active' })}>
               Active
+            </button>
+            <button type="button" role="radio" aria-checked={form.fourHourStyle === 'steady'} aria-pressed={form.fourHourStyle === 'steady'} onClick={() => up({ fourHourStyle: 'steady' })}>
+              Steady
             </button>
           </div>
           <span className="hint">
             {form.fourHourStyle === 'active'
-              ? 'Stop 2× and target 4× the typical move: about 7 trades a month. In testing +12.4% (Mar 2025 – Mar 2026) and +2.6% (Apr – Oct 2026), with drops up to 5.7%.'
-              : 'Stop 2.5× and target 6× the typical move: about 3 trades a month. In testing +9.0% and +2.6%, with drops under 3%.'}
+              ? 'Recommended. Stop 2× and target 4× the typical move: about 6 trades a month, each lasting about 3–4 days. In testing +12.4% (Mar 2025 – Mar 2026), +2.6% (Apr – Oct 2026) and +0.7% (Oct 27 – Nov 14, 2026), with drops up to 5.7%.'
+              : 'Stop 2.5× and target 6× the typical move: about 3 trades a month, each lasting about 8 days on average and sometimes weeks. In testing +9.0%, +2.6% and −0.2%, with drops under 3%.'}
           </span>
         </div>
       )}

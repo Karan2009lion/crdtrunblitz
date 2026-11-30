@@ -177,11 +177,19 @@ function Balance() {
   );
 }
 
+/** How long a trade has been open, in days and hours. */
+function heldFor(ms: number): string {
+  const h = Math.max(0, Math.floor(ms / 3_600_000));
+  const d = Math.floor(h / 24);
+  return d ? `${d} day${d === 1 ? '' : 's'} ${h % 24} h` : `${h} h`;
+}
+
 function OpenTrade() {
   const p = useStore((s) => s.positions[0]);
   const px = useQuotes()[SYMBOL]?.last;
+  const now = useNow(60_000);
   if (!p) return null;
-  const now = px ? markPrice(p, px) : p.entryPrice;
+  const mark = px ? markPrice(p, px) : p.entryPrice;
   const pnl = px ? unrealized(p, px) - p.entryFee : 0;
   return (
     <section className="open-trade" aria-label="Open trade">
@@ -199,7 +207,7 @@ function OpenTrade() {
           {price(p.entryPrice)} · {dateTime(p.entryTime)}
         </dd>
         <dt>Now</dt>
-        <dd className="num">{price(now)}</dd>
+        <dd className="num">{price(mark)}</dd>
         <dt>Amount</dt>
         <dd className="num">{money(p.collateral)}</dd>
         <dt>Stop · target</dt>
@@ -207,6 +215,12 @@ function OpenTrade() {
           {p.stopLoss ? price(p.stopLoss) : '—'} · {p.takeProfit ? price(p.takeProfit) : '—'}
         </dd>
       </dl>
+      {!p.blitz && (
+        <p className="hint">
+          The bot sells when the price reaches the stop or the target. On 4-hour candles that usually
+          takes a few days (about 3–4 on the Active style), sometimes weeks. Open for {heldFor(now - p.entryTime)}.
+        </p>
+      )}
       <button className="btn btn-sm" onClick={() => closeById(p.id, 'Closed by you')}>
         Close trade now
       </button>

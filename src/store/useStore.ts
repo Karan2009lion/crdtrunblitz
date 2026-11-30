@@ -328,8 +328,9 @@ export interface Controls {
   /** How often the bot thinks about buying: the candle size it decides on. */
   timeframe: Timeframe;
   /**
-   * On 4-hour candles: 'steady' (stop 2.5×, target 6× the typical move) or 'active' (stop 2×,
-   * target 4×: about twice as many trades, deeper drops). scripts/four-hour-best-research.ts.
+   * On 4-hour candles: 'active' (default: stop 2×, target 4× the typical move, trades last about
+   * 3–4 days) or 'steady' (stop 2.5×, target 6×: half as many trades, held about 8 days on average).
+   * Active made as much or more in every period tested. scripts/exit-fix-research.ts.
    */
   fourHourStyle: 'steady' | 'active';
   /** Let the neural network skip signals, once its skipped signals have clearly lost money. */
@@ -374,7 +375,7 @@ export interface Controls {
 }
 export const DEFAULT_CONTROLS: Controls = {
   timeframe: '4h',
-  fourHourStyle: 'steady',
+  fourHourStyle: 'active',
   brain: true,
   riskPct: 0.5,
   maxSpend: null,
@@ -426,8 +427,10 @@ export function botSpec(c: Pick<Controls, 'timeframe'> & { fourHourStyle?: Contr
     ),
     results:
       t.id === '4h' && c.fourHourStyle === 'active'
-        ? 'Active style (stop 2×, target 4× the typical move): in testing +12.4% from Mar 2025 to Mar 2026 and +2.6% from Apr to Oct 2026, with about 7 trades a month and drops of up to 5.7%. The steady style made +9.0% and +2.6% with drops under 3%.'
-        : t.results,
+        ? 'Active style (stop 2×, target 4× the typical move): in testing +12.4% from Mar 2025 to Mar 2026, +2.6% from Apr to Oct 2026 and +0.7% from Oct 27 to Nov 14, 2026, with about 6 trades a month, each lasting about 3–4 days, and drops of up to 5.7%.'
+        : t.id === '4h'
+          ? 'Steady style (stop 2.5×, target 6×): in testing +9.0% (Mar 2025 – Mar 2026), +2.6% (Apr – Oct 2026) and −0.2% (Oct 27 – Nov 14, 2026), about 3 trades a month. A trade lasts about 8 days on average and can last weeks.'
+          : t.results,
   };
 }
 
@@ -743,7 +746,14 @@ export const useStore = create<AppState>()(
     {
       // A new key: the BTC edition starts fresh instead of inheriting multi-market settings.
       name: 'crdtrade-btc',
-      version: 1,
+      // Version 2: the 4-hour style's default changed from Steady to Active. Saves from before
+      // that move to Active once; choosing Steady again afterwards is kept.
+      version: 2,
+      migrate: (persisted, version) => {
+        const p = (persisted ?? {}) as Partial<AppState>;
+        if (version < 2 && p.controls?.fourHourStyle === 'steady') return { ...p, controls: { ...p.controls, fourHourStyle: 'active' } };
+        return p;
+      },
       storage: createJSONStorage(() => batchedStorage),
       partialize: (s) => ({
         theme: s.theme,
