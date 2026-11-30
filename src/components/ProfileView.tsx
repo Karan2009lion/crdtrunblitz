@@ -11,6 +11,7 @@ import { describeSituation, lessonVerdict, lossCause, LESSON_MIN, shrunkAverage,
 import { useLessons } from '../trader/useLessons';
 import { BRAIN_INPUTS, BRAIN_WARMUP, TRUST_AVG, TRUST_MIN, trusted } from '../trader/brain';
 import { POINTS_INPUTS } from '../trader/points';
+import { versionText } from '../version';
 import { currentLearner, usePoints } from '../trader/usePoints';
 import { ALGO_LABEL } from '../trader/blitzAlgos';
 import { TestRecord } from './TestRecord';
@@ -43,6 +44,9 @@ export function ProfileView() {
           <HowItTrades />
           <RealTrading />
         </div>
+        <p className="hint app-version" aria-label="App version">
+          {versionText()}
+        </p>
       </div>
     </main>
   );

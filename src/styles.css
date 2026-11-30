@@ -1949,3 +1949,9 @@ dialog.confirm p {
 .login-card .btn {
   height: 40px;
 }
+
+/* Build version at the bottom of the Profile screen. */
+.app-version {
+  margin: 24px 0 8px;
+  text-align: center;
+}
